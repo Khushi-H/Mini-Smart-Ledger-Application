@@ -31,18 +31,16 @@ function parseFrom() {
   return { name: 'Smart Ledger', email: raw.trim() };
 }
 
-/**
- * Sends via Brevo's HTTPS API (port 443) instead of raw SMTP. Many free
- * hosting tiers (e.g. Render's free plan, since Sept 2025) block outbound
- * SMTP ports 25/465/587 entirely — HTTPS is never blocked, so this is the
- * reliable path for a deployed app. Returns false if no BREVO_API_KEY is
- * set, so the caller can fall back to plain SMTP instead.
- */
 async function sendViaBrevoApi(to: string, subject: string, html: string): Promise<boolean> {
   const apiKey = process.env.BREVO_API_KEY;
-  if (!apiKey) return false;
+  if (!apiKey) {
+    console.log('📧 [Smart Ledger] BREVO_API_KEY not set — skipping Brevo API, trying SMTP next');
+    return false;
+  }
 
   const { name, email } = parseFrom();
+  console.log(`📧 [Smart Ledger] Attempting to send via Brevo API → to: ${to}, from: ${email}`);
+
   const res = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
     headers: {
@@ -58,22 +56,16 @@ async function sendViaBrevoApi(to: string, subject: string, html: string): Promi
     }),
   });
 
+  const bodyText = await res.text();
+
   if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new Error(`Brevo API responded ${res.status}: ${body}`);
+    throw new Error(`Brevo API responded ${res.status}: ${bodyText}`);
   }
+
+  console.log(`📧 [Smart Ledger] Brevo API accepted the email. Response: ${bodyText}`);
   return true;
 }
 
-/**
- * Sends an email using, in order of preference:
- *  1. Brevo's HTTPS API (BREVO_API_KEY) — works everywhere, including hosts
- *     that block outbound SMTP ports.
- *  2. Plain SMTP (SMTP_HOST/SMTP_USER/SMTP_PASS) — mainly useful for local
- *     development.
- *  3. Console fallback — prints the code to the terminal so the app keeps
- *     working with zero email setup.
- */
 export async function sendEmail(
   to: string,
   subject: string,
@@ -96,6 +88,7 @@ export async function sendEmail(
   try {
     const { name, email } = parseFrom();
     await t.sendMail({ from: `"${name}" <${email}>`, to, subject, html });
+    console.log(`📧 [Smart Ledger] SMTP accepted the email to ${to}`);
   } catch (err) {
     console.error('📧 [Smart Ledger] SMTP send failed:', err);
     console.log(`\n📧 [Smart Ledger] (email send failed, fallback) ${consoleFallbackMessage}\n`);
